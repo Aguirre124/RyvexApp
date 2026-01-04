@@ -1,0 +1,313 @@
+// RYVEX - Multi-sport Platform Database Schema
+// Prisma schema for amateur sports competitions management
+
+generator client {
+  provider = "prisma-client-js"
+}
+
+datasource db {
+  provider = "postgresql"
+}
+
+// ============================================
+// ENUMS
+// ============================================
+
+enum UserRole {
+  ADMIN
+  PLAYER
+  CAPTAIN
+  VENUE_MANAGER
+}
+
+enum AuthProvider {
+  LOCAL
+  GOOGLE
+}
+
+enum MatchStatus {
+  SCHEDULED
+  LIVE
+  PAUSED
+  FINISHED
+  CANCELLED
+}
+
+enum TournamentStatus {
+  DRAFT
+  ACTIVE
+  COMPLETED
+  CANCELLED
+}
+
+enum MatchEventType {
+  GOAL
+  YELLOW_CARD
+  RED_CARD
+  SUBSTITUTION
+  MATCH_START
+  MATCH_END
+  HALF_TIME
+}
+
+enum ValidationStatus {
+  PENDING
+  CONFIRMED
+  DISPUTED
+}
+
+// ============================================
+// CORE ENTITIES
+// ============================================
+
+model Sport {
+  id          String       @id @default(uuid())
+  name        String       @unique
+  code        String       @unique // e.g., "football", "basketball"
+  rules       Json?        // Sport-specific rules and configurations
+  isActive    Boolean      @default(true)
+  createdAt   DateTime     @default(now())
+  updatedAt   DateTime     @updatedAt
+  
+  tournaments Tournament[]
+  matches     Match[]
+  teams       Team[]
+
+  @@map("sports")
+}
+
+model User {
+  id            String       @id @default(uuid())
+  email         String       @unique
+  name          String
+  passwordHash  String?      // null for OAuth users
+  role          UserRole     @default(PLAYER)
+  authProvider  AuthProvider @default(LOCAL)
+  googleId      String?      @unique
+  avatar        String?
+  phoneNumber   String?
+  isActive      Boolean      @default(true)
+  isVerified    Boolean      @default(false)
+  refreshToken  String?      // For JWT refresh
+  createdAt     DateTime     @default(now())
+  updatedAt     DateTime     @updatedAt
+  
+  // Relations
+  playerTeams             TeamPlayer[]
+  captainTeams            Team[]             @relation("TeamCaptain")
+  createdMatches          Match[]            @relation("MatchCreator")
+  matchEventsAsPlayer     MatchEvent[]       @relation("MatchEventPlayer")
+  matchEventsAsCreator    MatchEvent[]       @relation("MatchEventCreator")
+  homeValidations         MatchValidation[]  @relation("HomeCaptainValidation")
+  awayValidations         MatchValidation[]  @relation("AwayCaptainValidation")
+  managedVenues           Venue[]            @relation("VenueManager")
+  createdTournaments      Tournament[]       @relation("TournamentCreator")
+
+  @@index([email])
+  @@index([googleId])
+  @@map("users")
+}
+
+model Team {
+  id          String       @id @default(uuid())
+  name        String
+  sportId     String
+  captainId   String
+  description String?
+  logoUrl     String?
+  isActive    Boolean      @default(true)
+  createdAt   DateTime     @default(now())
+  updatedAt   DateTime     @updatedAt
+  
+  // Relations
+  sport               Sport              @relation(fields: [sportId], references: [id])
+  captain             User               @relation("TeamCaptain", fields: [captainId], references: [id])
+  players             TeamPlayer[]
+  homeMatches         Match[]            @relation("HomeTeam")
+  awayMatches         Match[]            @relation("AwayTeam")
+  tournamentTeams     TournamentTeam[]
+  matchEvents         MatchEvent[]
+
+  @@index([sportId])
+  @@index([captainId])
+  @@map("teams")
+}
+
+model TeamPlayer {
+  id          String   @id @default(uuid())
+  teamId      String
+  playerId    String
+  joinedAt    DateTime @default(now())
+  isActive    Boolean  @default(true)
+  
+  team   Team @relation(fields: [teamId], references: [id], onDelete: Cascade)
+  player User @relation(fields: [playerId], references: [id], onDelete: Cascade)
+
+  @@unique([teamId, playerId])
+  @@index([teamId])
+  @@index([playerId])
+  @@map("team_players")
+}
+
+model Tournament {
+  id          String           @id @default(uuid())
+  name        String
+  description String?
+  sportId     String
+  creatorId   String
+  startDate   DateTime
+  endDate     DateTime?
+  status      TournamentStatus @default(DRAFT)
+  rules       Json?            // Tournament-specific rules
+  createdAt   DateTime         @default(now())
+  updatedAt   DateTime         @updatedAt
+  
+  // Relations
+  sport   Sport            @relation(fields: [sportId], references: [id])
+  creator User             @relation("TournamentCreator", fields: [creatorId], references: [id])
+  teams   TournamentTeam[]
+  matches Match[]
+
+  @@index([sportId])
+  @@index([creatorId])
+  @@index([status])
+  @@map("tournaments")
+}
+
+model TournamentTeam {
+  id           String   @id @default(uuid())
+  tournamentId String
+  teamId       String
+  registeredAt DateTime @default(now())
+  
+  tournament Tournament @relation(fields: [tournamentId], references: [id], onDelete: Cascade)
+  team       Team       @relation(fields: [teamId], references: [id], onDelete: Cascade)
+
+  @@unique([tournamentId, teamId])
+  @@index([tournamentId])
+  @@index([teamId])
+  @@map("tournament_teams")
+}
+
+model Match {
+  id           String      @id @default(uuid())
+  sportId      String
+  tournamentId String?
+  homeTeamId   String
+  awayTeamId   String
+  venueId      String?
+  creatorId    String
+  
+  scheduledAt  DateTime
+  startedAt    DateTime?
+  endedAt      DateTime?
+  duration     Int?         // Duration in minutes
+  status       MatchStatus  @default(SCHEDULED)
+  
+  homeScore    Int          @default(0)
+  awayScore    Int          @default(0)
+  
+  metadata     Json?        // Additional match data
+  createdAt    DateTime     @default(now())
+  updatedAt    DateTime     @updatedAt
+  
+  // Relations
+  sport       Sport             @relation(fields: [sportId], references: [id])
+  tournament  Tournament?       @relation(fields: [tournamentId], references: [id])
+  homeTeam    Team              @relation("HomeTeam", fields: [homeTeamId], references: [id])
+  awayTeam    Team              @relation("AwayTeam", fields: [awayTeamId], references: [id])
+  venue       Venue?            @relation(fields: [venueId], references: [id])
+  creator     User              @relation("MatchCreator", fields: [creatorId], references: [id])
+  events      MatchEvent[]
+  validation  MatchValidation?
+
+  @@index([sportId])
+  @@index([tournamentId])
+  @@index([homeTeamId])
+  @@index([awayTeamId])
+  @@index([venueId])
+  @@index([status])
+  @@index([scheduledAt])
+  @@map("matches")
+}
+
+model MatchEvent {
+  id          String         @id @default(uuid())
+  matchId     String
+  type        MatchEventType
+  playerId    String?
+  teamId      String?
+  createdById String
+  
+  timestamp   DateTime       // Match timestamp (relative to match start)
+  minute      Int?           // Match minute
+  details     Json?          // Additional event details
+  isCancelled Boolean        @default(false)
+  cancelReason String?
+  
+  createdAt   DateTime       @default(now())
+  updatedAt   DateTime       @updatedAt
+  
+  // Relations
+  match     Match @relation(fields: [matchId], references: [id], onDelete: Cascade)
+  player    User? @relation("MatchEventPlayer", fields: [playerId], references: [id])
+  team      Team? @relation(fields: [teamId], references: [id])
+  createdBy User  @relation("MatchEventCreator", fields: [createdById], references: [id])
+
+  @@index([matchId])
+  @@index([type])
+  @@index([playerId])
+  @@index([teamId])
+  @@map("match_events")
+}
+
+model MatchValidation {
+  id                 String           @id @default(uuid())
+  matchId            String           @unique
+  homeCaptainId      String
+  awayCaptainId      String
+  
+  homeCaptainStatus  ValidationStatus @default(PENDING)
+  awayCaptainStatus  ValidationStatus @default(PENDING)
+  finalStatus        ValidationStatus @default(PENDING)
+  
+  homeCaptainNotes   String?
+  awayCaptainNotes   String?
+  
+  validatedAt        DateTime?
+  createdAt          DateTime         @default(now())
+  updatedAt          DateTime         @updatedAt
+  
+  // Relations
+  match        Match @relation(fields: [matchId], references: [id], onDelete: Cascade)
+  homeCaptain  User  @relation("HomeCaptainValidation", fields: [homeCaptainId], references: [id])
+  awayCaptain  User  @relation("AwayCaptainValidation", fields: [awayCaptainId], references: [id])
+
+  @@index([matchId])
+  @@index([finalStatus])
+  @@map("match_validations")
+}
+
+model Venue {
+  id          String   @id @default(uuid())
+  name        String
+  address     String
+  city        String
+  country     String
+  coordinates Json?    // { lat, lng }
+  managerId   String?
+  capacity    Int?
+  amenities   Json?    // Array of amenities
+  isActive    Boolean  @default(true)
+  createdAt   DateTime @default(now())
+  updatedAt   DateTime @updatedAt
+  
+  // Relations
+  manager User?   @relation("VenueManager", fields: [managerId], references: [id])
+  matches Match[]
+
+  @@index([city])
+  @@index([managerId])
+  @@map("venues")
+}
+
